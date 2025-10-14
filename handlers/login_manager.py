@@ -1,13 +1,7 @@
 import customtkinter as ctk
 from threading import Thread
-from tkinter import BOTTOM, messagebox, font
-
-from handlers.database_manager import DatabaseManager
-from handlers.email_manager import EmailManager
-from handlers.encryption_manager import EncryptionManager
-from handlers.log_manager import LogManager
-from handlers.otp_manager import OTPManager
-from handlers.password_generator import PasswordGenerator
+from tkinter import BOTTOM, messagebox
+from typing import Any, Callable
 
 
 class LoginManager:
@@ -15,19 +9,33 @@ class LoginManager:
     Manages the master login UI screen which verifies user data.
     """
 
-    def __init__(self, database_manager: DatabaseManager, login_success) -> None:
+    def __init__(
+        self,
+        database_manager: Any,
+        encryption_manager: Any,
+        email_manager: Any,
+        log_manager: Any,
+        otp_manager: Any,
+        password_generator: Any,
+        login_success: Callable,
+    ) -> None:
         """
-        Initialize the LoginManager with dependencies.
+        Initialize the LoginManager with dependencies injected to avoid circular imports.
         Args:
-            database_manager: The database manager object.
-            login_success: The function to call when login is successful.
+            database_manager: Database manager instance
+            encryption_manager: Encryption manager instance
+            email_manager: Email manager instance
+            log_manager: Log manager instance
+            otp_manager: OTP manager instance
+            password_generator: Password generator instance
+            login_success: Callback to invoke on successful login
         """
         self.database_manager = database_manager
-        self.log_manager = LogManager()
-        self.password_generator = PasswordGenerator()
-        self.encryption_manager = EncryptionManager(self.log_manager)
-        self.email_manager = EmailManager(self.log_manager)
-        self.otp_manager = OTPManager(self.email_manager, self.log_manager)
+        self.log_manager = log_manager
+        self.password_generator = password_generator
+        self.encryption_manager = encryption_manager
+        self.email_manager = email_manager
+        self.otp_manager = otp_manager
 
         self.login_window = ctk.CTk()
         self.login_window.title("Password Manager")
@@ -50,8 +58,6 @@ class LoginManager:
         Switches UI mode dynamically.
         Args:
             action (str): The action to perform. One of "signup", "login", "forgot_password", "otp_check", "reset_password".
-        Returns:
-            None
         """
         if self.current_frame:
             self.current_frame.destroy()
@@ -97,8 +103,6 @@ class LoginManager:
     def signup_ui(self) -> None:
         """
         Creates the sign-up UI widgets.
-        Returns:
-            None
         """
         for widget in self.login_window.winfo_children():
             widget.destroy()
@@ -158,8 +162,6 @@ class LoginManager:
     def login_ui(self) -> None:
         """
         Creates login UI widgets.
-        Returns:
-            None
         """
         for widget in self.login_window.winfo_children():
             widget.destroy()
@@ -229,8 +231,6 @@ class LoginManager:
             password_entry (ctk.CTkEntry): The password entry widget.
             confirm_entry (ctk.CTkEntry): The confirm password entry widget.
             action (str): The action to perform. Defaults to "new".
-        Returns:
-            None
         """
         email = email_entry.get().strip()
         password = password_entry.get()
@@ -266,8 +266,6 @@ class LoginManager:
         Args:
             email_entry (ctk.CTkEntry): The email entry widget.
             password_entry (ctk.CTkEntry): The password entry widget.
-        Returns:
-            None
         """
         email = email_entry.get()
         password = password_entry.get()
@@ -341,8 +339,6 @@ class LoginManager:
     def forgot_password(self) -> None:
         """
         Creates forgot password UI widgets.
-        Returns:
-            None
         """
         for widget in self.login_window.winfo_children():
             widget.destroy()
@@ -381,8 +377,6 @@ class LoginManager:
     def otp_check_ui(self) -> None:
         """
         Creates OTP check UI widgets.
-        Returns:
-            None
         """
         for widget in self.login_window.winfo_children():
             widget.destroy()
@@ -426,8 +420,6 @@ class LoginManager:
     def reset_password_ui(self) -> None:
         """
         Creates the password reset UI widgets.
-        Returns:
-            None
         """
         frame = ctk.CTkFrame(self.login_window, fg_color="#242424")
         frame.focus()
@@ -501,8 +493,6 @@ class LoginManager:
         Args:
             password_entry (ctk.CTkEntry): The password entry widget.
             confirm_password_entry (ctk.CTkEntry): The confirm password entry widget.
-        Returns:
-            None
         """
         password = password_entry.get()
         confirm_password = confirm_password_entry.get()
@@ -532,8 +522,6 @@ class LoginManager:
         Args:
             email (str): The user's email.
             password (str): The user's password.
-        Returns:
-            None
         """
         try:
             password_hash = self.encryption_manager.hash_password(password)
@@ -556,8 +544,6 @@ class LoginManager:
         Args:
             email (str): The user's email.
             password (str): The user's password.
-        Returns:
-            None
         """
         password_hash = self.encryption_manager.hash_password(password)
         self.database_manager.update_user(email, password_hash)
