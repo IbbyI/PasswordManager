@@ -1,134 +1,89 @@
-import sys
-from typing import Any
 import customtkinter as ctk
-from tkinter import Menu, filedialog, messagebox, Event
+from tkinter import Menu, filedialog, messagebox
 from ttkbootstrap import Treeview, Style
-
-from handlers.account_manager import AccountManager
-from handlers.email_manager import EmailManager
-from handlers.encryption_manager import EncryptionManager
-from handlers.log_manager import LogManager
-from handlers.password_generator import PasswordGenerator
-from handlers.password_strength import PasswordStrength
+from typing import List, Optional, Dict
+import threading
 
 
 class GUIManager:
     """
-    Manages the main gui window for password manager.
+    GUI Manager without circular dependencies - uses callbacks
+    Args:
+        main_window: The root/main CTk window or Toplevel
+        db_manager: Database manager instance
+        encryption_manager: Encryption manager instance
+    Returns:
+        None
     """
 
-    def __init__(self, main_window, database_manager) -> None:
+    def __init__(self, main_window, db_manager, encryption_manager):
         """
-        Initialize the GUIManager with the main window and database manager object.
+        Initialize the GUI manager and UI
         Args:
-            main_window: The main window of the application.
-            database_manager: The database manager object.
+            main_window: parent window for UI elements
+            db_manager: DatabaseManager instance
+            encryption_manager: EncryptionManager instance
+        """
+        self.main_window = main_window
+        self.db_manager = db_manager
+        self.encryption_manager = encryption_manager
+
+        self.account_manager = None
+        self.password_generator = None
+
+        self._data_cache: Dict[int, List[str]] = {}
+        self._cache_lock = threading.Lock()
+        self._max_cache_size = 100
+
+        self.treeview = None
+        self.columns = ["ID", "Email", "Username", "Password", "Application"]
+
+        self._initialize_ui()
+
+    def set_managers(self, account_manager, password_generator) -> None:
+        """
+        Inject dependencies after initialization to break circular dependency
+        Args:
+            account_manager: Account manager instance
+            password_generator: Password generator instance
+        """
+        self.account_manager = account_manager
+        self.password_generator = password_generator
+
+        if self.account_manager:
+            self.account_manager.set_refresh_callback(self.refresh_accounts)
+
+    def _initialize_ui(self) -> None:
+        """
+        Initialize UI components
         """
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
 
-        self.main_window = main_window
-        self.database_manager = database_manager
-        self.password_strength = PasswordStrength()
-        self.log_manager = LogManager()
-        self.password_generator = PasswordGenerator()
-        self.email_manager = EmailManager(self.log_manager)
-        self.encryption_manager = EncryptionManager(self.log_manager)
-        self.initialize_account_manager()
+        main_frame = ctk.CTkFrame(self.main_window)
+        main_frame.pack(fill=ctk.BOTH, expand=True)
 
-        self.placeholder_text = [
-            "Enter Email",
-            "Enter Username",
-            "Enter password",
-            "Website/Application",
-        ]
-        self._data_cache = None
-        self.columns = ["ID", "Email", "Username", "Password", "Application"]
-        self.build_main_window()
+        self._setup_treeview(main_frame)
+        self._setup_buttons()
 
-    def _clear_cache(self) -> None:
+    def _setup_treeview(self, parent):
         """
-        Clears the data cache.
-        """
-        self._data_cache = None
-        self.log_manager.log("info", "Cache cleared successfully.")
-
-    def initialize_account_manager(self) -> None:
-        """
-        Initializes the AccountManager class and sets up dependencies
-        """
-        self.gui_manager = self
-        self.account_manager = AccountManager(
-            self.main_window,
-            self.database_manager,
-            self.encryption_manager,
-            self.gui_manager,
-            self.email_manager,
-            self.log_manager,
-            self.password_strength,
-        )
-
-    def on_closure(self, event=None) -> None:
-        """
-        Confirm Window Closure
-        """
-        confirm = messagebox.askokcancel(
-            "Close Password Manager", "Do you want to close the application?"
-        )
-        if confirm:
-            sys.exit()
-
-    def get_selected(self, action) -> None:
-        """
-        Retrieves Data From Selected Row.
+        Setup Treeview
         Args:
-            action (str): Action to Perform. Defaults to None.
-        """
-        selected_data = []
-        selected = self.treeview.selection()
-        if selected:
-            item_id = selected[0]
-            dict_data = self.treeview.item(item_id)
-            selected_data = dict_data.get("values", [])
-            if not isinstance(selected_data, list):
-                selected_data = []
-
-        if action == "edit":
-            self.edit_account(selected_data)
-        if action == "delete":
-            self.account_manager.delete_account(selected_data)
-
-    def build_main_window(self) -> None:
-        """
-        Creates Main Window
+            parent: Parent widget/container
         """
         style = Style()
         style.theme_use("darkly")
-        bg_color = self.main_window._apply_appearance_mode(
-            ctk.ThemeManager.theme["CTkFrame"]["fg_color"]
-        )
-        text_color = self.main_window._apply_appearance_mode(
-            ctk.ThemeManager.theme["CTkLabel"]["text_color"]
-        )
-        selected_color = self.main_window._apply_appearance_mode(
-            ctk.ThemeManager.theme["CTkButton"]["fg_color"]
-        )
-        style.configure("TMenubutton", background=bg_color, foreground=text_color)
+
+        tree_frame = ctk.CTkFrame(parent)
+        tree_frame.pack(fill=ctk.BOTH, expand=True, padx=10, pady=10)
 
         self.treeview = Treeview(
-            self.main_window,
+            tree_frame,
             columns=self.columns,
             show="headings",
             selectmode="browse",
-        )
-        self.menu = Menu(self.main_window, tearoff=False)
-
-        self.treeview.bind("<Button-3>", self.popup_menu)
-        self.menu.add_command(
-            label="Edit", command=lambda: self.get_selected(action="edit")
-        )
-        self.menu.add_command(
-            label="Delete", command=lambda: self.get_selected(action="delete")
+            height=25,
         )
 
         self.treeview.column("ID", width=0, stretch=ctk.NO)
@@ -136,315 +91,372 @@ class GUIManager:
 
         for col in self.columns[1:]:
             self.treeview.heading(col, text=col)
-            self.treeview.column(col, anchor=ctk.CENTER)
+            self.treeview.column(col, anchor=ctk.CENTER, width=200)
 
-        self.scrollbar = ctk.CTkScrollbar(self.treeview, command=self.treeview.yview)
-        self.treeview.configure(yscrollcommand=self.scrollbar.set)
+        scrollbar = ctk.CTkScrollbar(tree_frame, command=self.treeview.yview)
+        self.treeview.configure(yscrollcommand=scrollbar.set)
 
-        self.scrollbar.pack(side=ctk.RIGHT, fill=ctk.Y)
-        self.treeview.pack(side=ctk.TOP, fill=ctk.BOTH, expand=True)
+        self.treeview.pack(side=ctk.LEFT, fill=ctk.BOTH, expand=True)
+        scrollbar.pack(side=ctk.RIGHT, fill=ctk.Y)
 
-        style.map(
-            "Treeview",
-            background=[("selected", bg_color)],
-            foreground=[("selected", selected_color)],
-        )
+        self._setup_context_menu()
 
-        self.button_tree = ctk.CTkFrame(
-            self.main_window,
-            fg_color="#1a1b1b",
-        )
-        self.button_tree.pack(side=ctk.BOTTOM, pady=10, anchor=ctk.CENTER)
-        self.new_pass_button = ctk.CTkButton(
-            self.button_tree,
-            text="Password Generator",
-            width=220,
-            height=50,
-            font=("Arial", 28),
-            command=self.password_generator.generate_window,
-        )
-        self.add_button = ctk.CTkButton(
-            self.button_tree,
-            text="Add Account",
-            width=220,
-            height=50,
-            font=("Arial", 28),
-            command=self.add_account,
-        )
-        self.data_button = ctk.CTkButton(
-            self.button_tree,
-            text="Show Data",
-            width=220,
-            height=50,
-            font=("Arial", 28),
-            command=self.show_data,
-        )
-        self.delete_button = ctk.CTkButton(
-            self.button_tree,
-            text="Delete All Data",
-            width=220,
-            height=50,
-            font=("Arial", 28),
-            command=self.account_manager.delete_all,
-        )
-        self.new_pass_button.pack(side=ctk.BOTTOM)
-        self.add_button.pack(side=ctk.LEFT, padx=3, pady=3)
-        self.data_button.pack(side=ctk.LEFT, padx=3, pady=3)
-        self.delete_button.pack(side=ctk.LEFT, padx=3, pady=3)
-
-    def add_account(self) -> None:
+    def _setup_context_menu(self) -> None:
         """
-        Create New Account Window
+        Setup right-click context menu
         """
-        self.new_account_window = ctk.CTkToplevel(self.main_window)
-        self.new_account_window.focus()
-        self.new_account_window.attributes("-topmost", True)
-        self.new_account_window.geometry("600x350+550+150")
-        self.new_account_window.resizable(False, False)
-        self.new_account_window.title("Add Account")
+        self.context_menu = Menu(self.main_window, tearoff=False)
+        self.context_menu.add_command(label="Edit", command=self._edit_selected)
+        self.context_menu.add_command(label="Delete", command=self._delete_selected)
+        self.context_menu.add_separator()
+        self.context_menu.add_command(
+            label="Copy Username", command=self._copy_username
+        )
+        self.context_menu.add_command(
+            label="Copy Password", command=self._copy_password
+        )
 
-        new_entries = []
-        for i, label in enumerate(self.columns[1:]):
-            ctk.CTkLabel(
-                self.new_account_window,
-                width=240,
-                height=48,
-                font=("Arial", 25),
-                text=label,
-            ).grid(row=i, column=0, pady=2)
+        self.treeview.bind("<Button-3>", self._show_context_menu)
+        self.treeview.bind("<Double-1>", lambda e: self._edit_selected())
 
-            self.entry = ctk.CTkEntry(
-                self.new_account_window,
-                placeholder_text=self.placeholder_text[i],
-                width=240,
-                height=48,
-                font=("Arial", 25),
-                border_width=2,
+    def _setup_buttons(self) -> None:
+        """
+        Setup button panel
+        """
+        button_frame = ctk.CTkFrame(self.main_window)
+        button_frame.pack(side=ctk.BOTTOM, pady=10)
+
+        buttons = [
+            ("Add Account", self._add_account),
+            ("Show/Hide Data", self._toggle_data),
+            ("Password Generator", self._open_generator),
+            ("Delete All", self._delete_all),
+            ("Export", self._export_data),
+        ]
+
+        for text, command in buttons:
+            btn = ctk.CTkButton(
+                button_frame,
+                text=text,
+                command=command,
+                width=150,
+                height=40,
+                font=("Arial", 16),
             )
-            if i == 2:
-                self.entry.configure(show="*")
-            self.entry.grid(row=i, column=1, pady=2)
+            btn.pack(side=ctk.LEFT, padx=5)
 
-            new_entries.append(self.entry)
-
-        e1_button = ctk.CTkButton(
-            self.new_account_window,
-            text="📁",
-            width=50,
-            height=48,
-            font=("Arial", 25),
-            command=lambda: self.open_file_dialog(new_entries[3]),
-        )
-        e1_button.grid(row=3, column=2, columnspan=1, padx=0)
-
-        self.opt_in_bool = ctk.IntVar()
-        opt_in_checkbox = ctk.CTkCheckBox(
-            self.new_account_window,
-            text="Opt in for newsletters!",
-            width=225,
-            height=43,
-            font=("Arial", 25),
-            variable=self.opt_in_bool,
-            onvalue=1,
-            offvalue=0,
-        )
-        opt_in_checkbox.grid(row=4, column=1, pady=2)
-
-        submit_button = ctk.CTkButton(
-            self.new_account_window,
-            text="Submit",
-            width=225,
-            height=43,
-            font=("Arial", 25),
-            command=lambda: self.is_entry_empty(new_entries)
-            and self.account_manager.new_data_handler(
-                new_entries, self.opt_in_bool, self.new_account_window
-            ),
-        )
-        self.new_account_window.bind(
-            "<Return>",
-            lambda event: self.is_entry_empty(new_entries)
-            and self._handle_new_account(
-                new_entries, self.opt_in_bool, self.new_account_window
-            ),
-        )
-        submit_button.grid(row=5, column=1, columnspan=1, pady=2)
-
-    def _handle_new_account(self, entries, opt_in_bool, window) -> None:
+    def _show_context_menu(self, event) -> None:
         """
-        Handles new account submission and clears cache.
+        Show context menu at cursor
         Args:
-            entries (list[ctk.CTkEntry]): List of entry widgets.
-            opt_in_bool (ctk.IntVar): Checkbox state for opt-in.
-            window (ctk.CTkToplevel): The window to close after submission.
-        """
-        self.account_manager.new_data_handler(entries, opt_in_bool, window)
-        self._clear_cache()
-
-    def is_entry_empty(self, entry_list: list[ctk.CTkEntry]) -> bool:
-        """
-        Highlights empty ctk.Entry widgets using a custom style.
-        Args:
-            entry_list (list[ctk.CTkEntry]): A list of ctk.Entry widgets.
-        Returns:
-            bool: True if all ctk.Entry widgets are filled, False otherwise.
-        """
-        entry_filled = True
-        for entry in entry_list:
-            if not entry.get().strip():
-                entry.configure(border_width=1, border_color="red")
-                entry_filled = False
-            else:
-                entry.configure(border_width=0)
-
-        if entry_filled:
-            return True
-        return False
-
-    def edit_account(self, data: list[Any]) -> None:
-        """
-        Creates Edit Account Window
-        Args:
-            data (list[Any]): Data to be edited.
-        """
-        if not data:
-            return
-        edit_account_window = ctk.CTkToplevel(self.main_window)
-        edit_account_window.focus()
-        edit_account_window.geometry("600x350+550+150")
-        edit_account_window.attributes("-topmost", True)
-        edit_account_window.resizable(False, False)
-        edit_account_window.title("Edit Account")
-
-        edit_entries = []
-        for i, label in enumerate(self.columns[1:]):
-            ctk.CTkLabel(
-                edit_account_window,
-                text=label,
-                width=240,
-                height=48,
-                font=("Arial", 25),
-            ).grid(row=i, column=0)
-
-            entry = ctk.CTkEntry(
-                edit_account_window, width=240, height=48, font=("Arial", 25)
-            )
-            entry.insert(0, data[i + 1])
-            entry.grid(row=i, column=1)
-            edit_entries.append(entry)
-
-        opt_in_bool = ctk.IntVar(value=data[5])
-        opt_in_checkbox = ctk.CTkCheckBox(
-            edit_account_window,
-            text="Opt in for newsletters!",
-            width=225,
-            height=43,
-            font=("Arial", 25),
-            variable=opt_in_bool,
-            onvalue=1,
-            offvalue=0,
-        )
-        opt_in_checkbox.grid(row=7, column=1, columnspan=1)
-
-        submit_button = ctk.CTkButton(
-            edit_account_window,
-            text="Submit",
-            width=225,
-            height=43,
-            font=("Arial", 25),
-            command=lambda: self.is_entry_empty(edit_entries)
-            and self.account_manager.edit_data_handler(
-                edit_entries, data, opt_in_bool, edit_account_window
-            ),
-        )
-        submit_button.grid(row=8, column=1, columnspan=1)
-
-        edit_account_window.bind(
-            "<Return>",
-            lambda event: self.is_entry_empty(edit_entries)
-            and self._handle_edit_account(
-                edit_entries, data, opt_in_bool, edit_account_window
-            ),
-        )
-
-    def _handle_edit_account(self, entries, data, opt_in_bool, window) -> None:
-        """
-        Handles edited account submission and clears cache.
-        Args:
-            entries (list[ctk.CTkEntry]): List of entry widgets.
-            data (list[Any]): Original data to be edited.
-            opt_in_bool (ctk.IntVar): Checkbox state for opt-in.
-            window (ctk.CTkToplevel): The window to close after submission.
-        """
-        self.account_manager.edit_data_handler(entries, data, opt_in_bool, window)
-        self._clear_cache()
-
-    def popup_menu(self, event: Event) -> None:
-        """
-        Identify the Account that was Selected
-        Args:
-            event (Event): Tkinter Event Object
-        """
-        account_id = self.treeview.identify_row(event.y)
-        if account_id:
-            self.treeview.selection_set(account_id)
-            try:
-                self.menu.tk_popup(event.x_root, event.y_root)
-            finally:
-                self.menu.grab_release()
-
-    def refresh_tree_view(self) -> None:
-        """
-        Refresh Treeview
-        """
-        for data in self.treeview.get_children():
-            self.treeview.delete(data)
-
-    def open_file_dialog(self, entry_widget: ctk.CTkEntry) -> None:
-        """
-        File dialog for selecting paths
-        Args:
-            entry_widget (ctk.CTkEntry): Entry Widget
-        """
-        entry_widget.insert(0, filedialog.askopenfilename())
-
-    def show_data(self) -> None:
-        """
-        Shows Data in Treeview
+            event: Tk event for mouse click
         """
         try:
-            user_id = self.database_manager.get_user_id()
-            if user_id is not None:
-                if self._data_cache is None:
-                    self._data_cache = self.database_manager.fetch_data()
-                    encrypted_data = self._data_cache
-                    self.refresh_tree_view()
+            item_id = self.treeview.identify_row(event.y)
+            if item_id:
+                self.treeview.selection_set(item_id)
+                self.context_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.context_menu.grab_release()
 
-                    for i, data in enumerate(encrypted_data):
-                        decrypted_row = self.encryption_manager.decrypt(data[2:7])
-                        self.treeview.insert(
-                            "", ctk.END, values=[data[1]] + decrypted_row
-                        )
-                    self.data_button.configure(text="Hide Data", command=self.hide_data)
-                else:
-                    self.refresh_tree_view()
-                    for i, data in enumerate(self._data_cache):
-                        decrypted_row = self.encryption_manager.decrypt(data[2:7])
-                        self.treeview.insert(
-                            "", ctk.END, values=[data[1]] + decrypted_row
-                        )
-                    self.data_button.configure(text="Hide Data", command=self.hide_data)
-
-        except Exception as error:
-            messagebox.showerror("Error", f"Could Not Show Data: {error}")
-            self.log_manager.log("Error", f"Could Not Show Data: {error}")
-            self.delete_button.configure(state="disabled")
-            self.data_button.configure(state="disabled")
-
-    def hide_data(self) -> None:
+    def _get_selected_data(self) -> Optional[List]:
         """
-        Hides Treeview Data
+        Get data from selected row
+        Returns:
+            Optional[List]: Row values or None if nothing selected
         """
-        self.refresh_tree_view()
-        self.data_button.configure(text="Show Data", command=self.show_data)
-        return
+        selected = self.treeview.selection()
+        if selected:
+            item = self.treeview.item(selected[0])
+            return item.get("values", [])
+        return None
+
+    def _edit_selected(self) -> None:
+        """
+        Edit selected account
+        """
+        data = self._get_selected_data()
+        if data and self.account_manager:
+            AccountDialog(
+                self.main_window, self.account_manager, mode="edit", data=data
+            )
+
+    def _delete_selected(self) -> None:
+        """
+        Delete selected account
+        """
+        data = self._get_selected_data()
+        if data and self.account_manager:
+            self.account_manager.delete_account(data[0])
+
+    def _copy_username(self) -> None:
+        """
+        Copy username to clipboard
+        """
+        data = self._get_selected_data()
+        if data:
+            import pyperclip
+
+            pyperclip.copy(str(data[2]))
+            messagebox.showinfo("Copied", "Username copied to clipboard")
+
+    def _copy_password(self) -> None:
+        """
+        Copy password to clipboard
+        """
+        data = self._get_selected_data()
+        if data:
+            import pyperclip
+
+            pyperclip.copy(str(data[3]))
+            messagebox.showinfo("Copied", "Password copied to clipboard")
+
+    def _toggle_data(self) -> None:
+        """
+        Toggle show/hide data
+        """
+        if self.treeview.get_children():
+            self.clear_accounts()
+        else:
+            self.refresh_accounts()
+
+    def _add_account(self) -> None:
+        """
+        Open add account dialog
+        """
+        if self.account_manager:
+            AccountDialog(self.main_window, self.account_manager, mode="add")
+
+    def _delete_all(self) -> None:
+        """
+        Delete all accounts
+        """
+        if self.account_manager:
+            self.account_manager.delete_all_accounts()
+
+    def _open_generator(self) -> None:
+        """
+        Open password generator
+        """
+        if self.password_generator:
+            self.password_generator.generate_window()
+
+    def _export_data(self) -> None:
+        """
+        Export data to CSV
+        """
+        file_path = filedialog.asksaveasfilename(
+            defaultextension=".csv",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+        )
+        if file_path:
+            self._perform_export(file_path)
+
+    def _perform_export(self, file_path: str) -> None:
+        """
+        Export accounts to CSV
+        """
+        try:
+            import csv
+
+            data = self.db_manager.fetch_accounts()
+
+            with open(file_path, "w", newline="", encoding="utf-8") as f:
+                writer = csv.writer(f)
+                writer.writerow(self.columns[1:])
+
+                for row in data:
+                    decrypted = self.encryption_manager.decrypt(
+                        [row[1], row[2], row[3], row[4]]
+                    )
+                    writer.writerow(decrypted)
+
+            messagebox.showinfo("Success", "Data exported successfully")
+        except Exception as e:
+            messagebox.showerror("Error", f"Export failed: {str(e)}")
+
+    def refresh_accounts(self) -> None:
+        """
+        Refresh account display with caching
+        """
+        self.clear_accounts()
+
+        try:
+            data = self.db_manager.fetch_accounts()
+            if not data:
+                return
+
+            for row in data:
+                account_id = row[0]
+                encrypted_data = [row[1], row[2], row[3], row[4]]
+
+                with self._cache_lock:
+                    if account_id in self._data_cache:
+                        decrypted = self._data_cache[account_id]
+                    else:
+                        decrypted = self.encryption_manager.decrypt(encrypted_data)
+
+                        if len(self._data_cache) >= self._max_cache_size:
+                            self._data_cache.pop(next(iter(self._data_cache)))
+
+                        self._data_cache[account_id] = decrypted
+
+                self.treeview.insert(
+                    "",
+                    ctk.END,
+                    values=[account_id] + decrypted + [row[5] if len(row) > 5 else ""],
+                )
+
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to load accounts: {str(e)}")
+
+    def clear_accounts(self) -> None:
+        """
+        Clear all accounts from display
+        """
+        for item in self.treeview.get_children():
+            self.treeview.delete(item)
+
+    def clear_cache(self) -> None:
+        """
+        Clear decrypted data cache
+        """
+        with self._cache_lock:
+            self._data_cache.clear()
+
+
+class AccountDialog:
+    """
+    Reusable dialog for add/edit accounts
+    """
+
+    def __init__(self, parent, account_manager, mode="add", data=None):
+        """
+        Initialize account dialog
+        Args:
+            parent: Parent widget
+            account_manager: Account manager instance
+            mode: Dialog mode ('add' or 'edit')
+            data: Existing account data when editing
+        """
+        self.account_manager = account_manager
+        self.mode = mode
+        self.data = data
+
+        self.dialog = ctk.CTkToplevel(parent)
+        self.dialog.title("Add Account" if mode == "add" else "Edit Account")
+        self.dialog.geometry("500x450")
+        self.dialog.resizable(False, False)
+        self.dialog.attributes("-topmost", True)
+
+        self._create_widgets()
+
+        if mode == "edit" and data:
+            self._populate_data()
+
+        self.dialog.focus()
+
+    def _create_widgets(self) -> None:
+        """
+        Create dialog widgets
+        """
+        frame = ctk.CTkFrame(self.dialog)
+        frame.pack(fill=ctk.BOTH, expand=True, padx=20, pady=20)
+
+        self.entries = {}
+        fields = [
+            ("Email", "email"),
+            ("Username", "username"),
+            ("Password", "password"),
+            ("Application", "application"),
+        ]
+
+        for i, (label, key) in enumerate(fields):
+            ctk.CTkLabel(frame, text=label, font=("Arial", 14)).grid(
+                row=i, column=0, padx=10, pady=10, sticky="w"
+            )
+
+            entry = ctk.CTkEntry(
+                frame,
+                width=300,
+                font=("Arial", 14),
+                show="*" if key == "password" else "",
+            )
+            entry.grid(row=i, column=1, padx=10, pady=10)
+            self.entries[key] = entry
+
+        self.show_password = ctk.BooleanVar()
+        ctk.CTkCheckBox(
+            frame,
+            text="Show Password",
+            variable=self.show_password,
+            command=self._toggle_password,
+        ).grid(row=4, column=1, sticky="w", padx=10)
+
+        self.opt_in = ctk.BooleanVar()
+        ctk.CTkCheckBox(
+            frame, text="Opt-in for notifications", variable=self.opt_in
+        ).grid(row=5, column=1, sticky="w", padx=10)
+
+        button_frame = ctk.CTkFrame(frame)
+        button_frame.grid(row=6, column=0, columnspan=2, pady=20)
+
+        ctk.CTkButton(button_frame, text="Save", command=self._save, width=100).pack(
+            side=ctk.LEFT, padx=5
+        )
+
+        ctk.CTkButton(
+            button_frame, text="Cancel", command=self.dialog.destroy, width=100
+        ).pack(side=ctk.LEFT, padx=5)
+
+        self.dialog.bind("<Return>", lambda e: self._save())
+
+    def _toggle_password(self) -> None:
+        """
+        Toggle password visibility
+        """
+        self.entries["password"].configure(show="" if self.show_password.get() else "*")
+
+    def _populate_data(self):
+        """
+        Populate fields with existing data
+        """
+        if self.data and len(self.data) >= 5:
+            self.entries["email"].insert(0, str(self.data[1]))
+            self.entries["username"].insert(0, str(self.data[2]))
+            self.entries["password"].insert(0, str(self.data[3]))
+            self.entries["application"].insert(0, str(self.data[4]))
+
+            if len(self.data) > 5:
+                try:
+                    self.opt_in.set(bool(int(self.data[5])))
+                except (ValueError, TypeError):
+                    pass
+
+    def _save(self) -> None:
+        """
+        Save account data
+        """
+        data = [
+            self.entries["email"].get(),
+            self.entries["username"].get(),
+            self.entries["password"].get(),
+            self.entries["application"].get(),
+        ]
+
+        if not all(data):
+            messagebox.showwarning("Validation", "All fields are required")
+            return
+
+        if self.mode == "add":
+            self.account_manager.create_account(
+                data, self.opt_in.get(), callback=self.dialog.destroy
+            )
+        else:
+            if self.data and len(self.data) > 0:
+                self.account_manager.update_account(
+                    int(self.data[0]),
+                    data,
+                    self.opt_in.get(),
+                    callback=self.dialog.destroy,
+                )
