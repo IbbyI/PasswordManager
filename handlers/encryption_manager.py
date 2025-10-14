@@ -42,9 +42,9 @@ class EncryptionManager:
         """
         Encrypts Given Data using Fernet Encryption
         Args:
-            data (list): Data to be encrypted.
+            data (list[int | str]): Data to be encrypted.
         Returns:
-            list[Any]: Encrypted data.
+            list[int | bytes]: Encrypted data.
         """
         if self.key is None:
             self.log_manager.log("Error", f"Encryption key is missing or invalid.")
@@ -74,6 +74,8 @@ class EncryptionManager:
         Hash password using Argon2.
         Args:
             password (str): Password to password_hash.
+        Returns:
+            str: Argon2id hashed password.
         """
         try:
             return self.ph.hash(password)
@@ -84,6 +86,11 @@ class EncryptionManager:
     def verify_password(self, password: str, password_hash: str) -> bool:
         """
         Verify a password against an Argon2id password_hash.
+        Args:
+            password (str): The plain text password to verify.
+            password_hash (str): The Argon2id hashed password to verify against.
+        Returns:
+            bool: True if the password matches the hash, False otherwise.
         """
         try:
             self.ph.verify(password_hash, password)
