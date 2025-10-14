@@ -21,7 +21,7 @@ class DatabaseManager:
         """
         self.user_id: Optional[int] = None
         self.log_manager = log_manager
-        self.db_pass = get_password("mysql", getuser())
+        self.db_pass = get_password("sql", getuser())
         self.pool: Optional[pooling.MySQLConnectionPool] = None
 
         self.config = {
@@ -69,7 +69,6 @@ class DatabaseManager:
             return True
         except mysql.connector.Error as error:
             self.log_manager.log("error", f"Database check/creation failed: {error}")
-            print(f"Database check/creation failed: {error}")
             return False
 
     def _create_pool(self) -> pooling.MySQLConnectionPool:
