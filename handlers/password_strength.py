@@ -1,7 +1,5 @@
-import os
 from math import log2
 import string
-
 from handlers.log_manager import LogManager
 
 
@@ -40,10 +38,8 @@ class PasswordStrength:
         """
         Creates a set of possible characters in a given password.
         Calculates and returns the entropy of given password.
-
         Args:
             password (str): Given password to calculate the entropy.
-
         Returns:
             entropy (int): Calculated entropy of the password.
         """
