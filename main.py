@@ -1,4 +1,6 @@
+import sys
 import customtkinter as ctk
+from tkinter import messagebox
 
 from handlers.account_manager import AccountManager
 from handlers.database_manager import DatabaseManager
@@ -18,46 +20,64 @@ class PasswordManagerApp:
     """
 
     def __init__(self) -> None:
-        """
-        Initializes the PasswordManagerApp instance.
-        - Sets up the logging manager (log_manager) to handle application logs.
-        - Initializes the database manager (db_manager), passing the log manager for error reporting and logging.
-        - Creates an instance of  to manage user authentication, providing a callback (on_login_success)
-        to handle successful logins.
-        """
         self.log_manager = LogManager()
-        self.db_manager = DatabaseManager(self.log_manager)
-        self.login_manager = LoginManager(self.db_manager, self.on_login_success)
-        self.main_window = None
+
+        try:
+            self.db_manager = DatabaseManager(self.log_manager)
+        except Exception as e:
+            try:
+                self.log_manager.error(f"Database init failed: {e}")
+            except Exception:
+                print(f"ERROR: Unable to connect to database: {e}", file=sys.stderr)
+                messagebox.showwarning(
+                    "Database connection",
+                    f"Unable to connect to the database:\n{e}\n\n"
+                    "The application will exit.",
+                )
+            sys.exit(1)
+        # For testing without a database connection, uncomment the next line
+        # self.db_manager = None
+
+        self.encryption_manager = EncryptionManager(self.log_manager)
+        self.email_manager = EmailManager(self.log_manager)
+        self.password_generator = PasswordGenerator()
+        self.password_strength = PasswordStrength()
+        self.otp_manager = OTPManager(self.email_manager, self.log_manager)
+
+        self.login_manager = LoginManager(
+            self.db_manager,
+            self.encryption_manager,
+            self.email_manager,
+            self.log_manager,
+            self.otp_manager,
+            self.password_generator,
+            self.on_login_success,
+        )
 
     def on_login_success(self) -> None:
         """
-        Initialize Main Tkinter Window With Necessary Classes
+        Initialize Main Tkinter Window With Necessary Classes After Successful Login
         """
         self.main_window = ctk.CTkToplevel()
         self.main_window.title("Password Manager")
         self.main_window.resizable(False, False)
         self.main_window.geometry("1900x1000")
 
-        self.password_generator = PasswordGenerator()
-        self.password_strength = PasswordStrength()
-        self.email_manager = EmailManager(self.log_manager)
-        self.encryption_manager = EncryptionManager(self.log_manager)
-        self.ui_manager = GUIManager(self.main_window, self.db_manager)
-        self.otp_manager = OTPManager(self.email_manager, self.log_manager)
+        self.ui_manager = GUIManager(
+            self.main_window, self.db_manager, self.encryption_manager
+        )
         self.account_manager = AccountManager(
-            self.main_window,
             self.db_manager,
             self.encryption_manager,
-            self.ui_manager,
             self.email_manager,
             self.log_manager,
             self.password_strength,
         )
 
+        self.ui_manager.set_managers(self.account_manager, self.password_generator)
+
         self.main_window.protocol("WM_DELETE_WINDOW", self.ui_manager.on_closure)
         self.main_window.bind("AltF4", self.ui_manager.on_closure)
-        self.main_window.mainloop()
 
 
 if __name__ == "__main__":
