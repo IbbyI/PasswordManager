@@ -17,6 +17,7 @@ class LoginManager:
         log_manager: Any,
         otp_manager: Any,
         password_generator: Any,
+        password_strength: Any,
         login_success: Callable,
     ) -> None:
         """
@@ -36,11 +37,13 @@ class LoginManager:
         self.encryption_manager = encryption_manager
         self.email_manager = email_manager
         self.otp_manager = otp_manager
+        self.password_strength = password_strength
+        self.email = ""
 
         self.login_window = ctk.CTk()
         self.login_window.title("Password Manager")
         self.login_window.resizable(False, False)
-        self.login_window.geometry("570x540+550+150")
+        self.login_window.geometry("550x500+550+150")
 
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("dark-blue")
@@ -50,8 +53,6 @@ class LoginManager:
         self.current_frame = None
         self.user_id = None
         self.switch_mode("login")
-
-        self.login_window.mainloop()
 
     def switch_mode(self, action: str = "signup") -> None:
         """
@@ -86,14 +87,14 @@ class LoginManager:
             ctk.CTkEntry: The entry widget created.
         """
         ctk.CTkLabel(
-            frame, text=label_text, font=("Arial", 25), width=200, height=43
+            frame, text=label_text, font=("Arial", 15), width=150, height=35
         ).pack(pady=10)
         entry = ctk.CTkEntry(
             frame,
             show=show if show is not None else "",
-            width=225,
-            height=43,
-            font=("Arial", 25),
+            width=150,
+            height=35,
+            font=("Arial", 15),
             bg_color="#242424",
             fg_color="#242424",
         )
@@ -135,16 +136,16 @@ class LoginManager:
             text="Register",
             command=register_user,
             width=170,
-            height=43,
-            font=("Arial", 25),
+            height=35,
+            font=("Arial", 15),
         ).pack(pady=10)
 
         ctk.CTkButton(
             bottom_frame,
             text="Generate Password",
             width=205,
-            height=43,
-            font=("Arial", 25),
+            height=35,
+            font=("Arial", 15),
             command=lambda: self.password_generator.generate_window(),
         ).pack(pady=2, side=ctk.BOTTOM)
 
@@ -152,9 +153,9 @@ class LoginManager:
             bottom_frame,
             text="Login",
             width=235,
-            height=43,
+            height=35,
             command=lambda: self.switch_mode("login"),
-            font=("Arial", 25),
+            font=("Arial", 15),
         ).pack(pady=5, side=ctk.BOTTOM)
 
         frame.bind("<Return>", lambda event: register_user())
@@ -185,8 +186,8 @@ class LoginManager:
             frame,
             text="Log In",
             width=170,
-            height=43,
-            font=("Arial", 25),
+            height=35,
+            font=("Arial", 15),
             command=lambda: self.credentials_check(email_entry, password_entry),
         )
         self.login_button.pack(pady=15)
@@ -197,9 +198,9 @@ class LoginManager:
         ctk.CTkButton(
             bottom_frame,
             text="Sign Up",
-            width=205,
-            height=43,
-            font=("Arial", 25),
+            width=150,
+            height=35,
+            font=("Arial", 15),
             command=lambda: self.switch_mode("signup"),
         ).pack(pady=2)
 
@@ -207,8 +208,8 @@ class LoginManager:
             bottom_frame,
             text="Forgot Password",
             width=170,
-            height=43,
-            font=("Arial", 25),
+            height=35,
+            font=("Arial", 15),
             command=lambda: self.switch_mode("forgot_password"),
         ).pack(pady=2)
 
@@ -255,6 +256,12 @@ class LoginManager:
                 "Invalid Email", "Please enter a valid email address"
             )
             return
+        if self.password_strength.check_pwned(password):
+            messagebox.showerror("Weak Password", "That password appears in a leaked list.")
+            return
+        if self.password_strength.calculate_entropy(password) < 40:
+            messagebox.showerror("Weak Password", "Choose a longer, more varied password.")
+            return
         handler = self.new_user_handler if action == "new" else self.update_user_handler
         handler(email, password)
 
@@ -267,7 +274,7 @@ class LoginManager:
             email_entry (ctk.CTkEntry): The email entry widget.
             password_entry (ctk.CTkEntry): The password entry widget.
         """
-        email = email_entry.get()
+        email = email_entry.get().strip()
         password = password_entry.get()
         if not self.email_manager.is_valid_email(email):
             messagebox.showwarning(
@@ -303,7 +310,6 @@ class LoginManager:
                             self.user_id = user_id
                         else:
                             raise ValueError("User ID cannot be None")
-                        self.login_window.withdraw()
                         self.login_success()
                     else:
                         self.login_window.after(
@@ -354,9 +360,9 @@ class LoginManager:
         ctk.CTkButton(
             frame,
             text="Reset Password",
-            width=170,
-            height=43,
-            font=("Arial", 25),
+            width=150,
+            height=35,
+            font=("Arial", 15),
             command=lambda: self.handle_reset(email_entry.get()),
         ).pack(pady=15)
 
@@ -366,9 +372,9 @@ class LoginManager:
         ctk.CTkButton(
             bottom_frame,
             text="Login",
-            width=170,
-            height=43,
-            font=("Arial", 25),
+            width=150,
+            height=35,
+            font=("Arial", 15),
             command=lambda: self.switch_mode("login"),
         ).pack()
 
@@ -392,14 +398,14 @@ class LoginManager:
         ctk.CTkButton(
             frame,
             text="Verify OTP",
-            font=("Arial", 25),
+            font=("Arial", 15),
             command=lambda: self.verify_user_otp(otp_entry.get()),
         ).pack(pady=5)
         ctk.CTkButton(
             frame,
             text="Login",
             command=lambda: self.switch_mode("login"),
-            font=("Arial", 25),
+            font=("Arial", 15),
         ).pack()
         frame.bind("<Return>", lambda event: self.verify_user_otp(otp_entry.get()))
 
@@ -408,9 +414,10 @@ class LoginManager:
         Verifies the entered OTP.
         Args:
             otp (str): The OTP entered by the user.
+            event (tk.Event): The event that triggered the function.
         """
-        if self.otp_manager.verify_otp(int(otp)):
-            self.log_manager.log("info", f"Successful OTP Check for: {self.email}")
+        if self.otp_manager.verify_otp(otp):
+            self.log_manager.log("info", "Successful OTP check.")
             self.switch_mode("reset_password")
         else:
             messagebox.showerror(
@@ -435,21 +442,21 @@ class LoginManager:
         ctk.CTkButton(
             frame,
             text="Reset Password",
-            font=("Arial", 25),
+            font=("Arial", 15),
             command=lambda: self.reset_password(password_entry, confirm_password_entry),
         ).pack(pady=5)
 
         ctk.CTkButton(
             frame,
             text="Login",
-            font=("Arial", 25),
+            font=("Arial", 15),
             command=lambda: self.switch_mode("login"),
         ).pack()
 
         ctk.CTkButton(
             frame,
             text="Generate Password",
-            font=("Arial", 25),
+            font=("Arial", 15),
             command=lambda: self.password_generator.generate_window(),
         ).pack()
 
@@ -463,24 +470,24 @@ class LoginManager:
         Handles OTP generation and sends via email.
         Args:
             email (str): The user's email.
+            event (tk.Event): The event that triggered the function.
         """
         if not email:
             messagebox.showwarning("Email Required", "Please enter your email.")
             return
+        email = email.strip()
         user = self.database_manager.search_user(email)
         self.email = email
         if user:
             self.user_id = user[0]
             otp = self.otp_manager.generate_otp()
-            self.email_manager.send_email(
+            self.email_manager.send_email_async(
                 email, file_path="./templates/otp_template.html", otp=otp
             )
-            messagebox.showinfo("OTP Sent", "Please check your email.")
-            self.switch_mode("otp_check")
-        else:
-            messagebox.showwarning(
-                "Email Not Found", "Email hasn't been registered yet."
-            )
+        messagebox.showinfo(
+            "Check your email", "If that email is registered, a code has been sent."
+        )
+        self.switch_mode("otp_check")
 
     def reset_password(
         self,
@@ -493,12 +500,13 @@ class LoginManager:
         Args:
             password_entry (ctk.CTkEntry): The password entry widget.
             confirm_password_entry (ctk.CTkEntry): The confirm password entry widget.
+            event (tk.Event): The event that triggered the function.
         """
         password = password_entry.get()
         confirm_password = confirm_password_entry.get()
 
-        if len(password) < 8:
-            messagebox.showerror("Error ", "Choose a stronger password.")
+        if len(password) < 8 or self.password_strength.check_pwned(password):
+            messagebox.showerror("Error", "Choose a stronger password.")
             return
 
         if self.user_id is None:
@@ -530,7 +538,7 @@ class LoginManager:
             messagebox.showinfo("Success", "Account created successfully!")
 
             self.switch_mode("login")
-            self.email_manager.send_email(email, file_path="./templates/welcome.html")
+            self.email_manager.send_email_async(email, file_path="./templates/welcome.html")
 
         except Exception as e:
             self.log_manager.log("Error", f"Failed to create Account: {e}")
@@ -548,6 +556,6 @@ class LoginManager:
         password_hash = self.encryption_manager.hash_password(password)
         self.database_manager.update_user(email, password_hash)
         self.switch_mode("login")
-        self.email_manager.send_email(
+        self.email_manager.send_email_async(
             email, file_path="./templates/update_account.html"
         )
