@@ -1,32 +1,41 @@
 from math import log2
+from pathlib import Path
 import string
+
 from handlers.log_manager import LogManager
+
+WORDLIST = (
+    Path(__file__).resolve().parent.parent
+    / "assets"
+    / "wordlists"
+    / "password_list.txt"
+)
 
 
 class PasswordStrength:
     """
-    Manages Password Strength Tests & Checks if User's Password is in Pwned List.
+    Password strength estimates and a check against a leaked-password list.
     """
 
-    def __init__(self):
+    def __init__(self, log_manager: LogManager | None = None) -> None:
         """
-        Fetches and Caches the Pwned Password List
+        Initializes the PasswordStrength class.
+        Args:
+            log_manager (LogManager | None): An optional LogManager instance for logging.
+                If not provided, a new LogManager instance will be created.
         """
-        self.log_manager = LogManager()
-        file_path = "./assets/wordlists/password_list.txt"
+        self.log_manager = log_manager or LogManager()
         try:
-            with open(file_path, "r") as f:
-                self.pwned_passwords = set(f.read().splitlines())
-                self.log_manager.log("info", "Pwned Passwords list loaded to cache.")
+            with open(WORDLIST, "r", encoding="utf-8", errors="ignore") as f:
+                self.pwned_passwords = {line.strip() for line in f if line.strip()}
+            self.log_manager.log("info", "Pwned Passwords list loaded to cache.")
         except FileNotFoundError:
             self.pwned_passwords = set()
-            self.log_manager.log(
-                "error", "Pwned Passwords list file not found. No passwords loaded."
-            )
+            self.log_manager.log("error", "Pwned Passwords list file not found.")
 
     def check_pwned(self, password: str) -> bool:
         """
-        Checks if the given password is in the Pwned Passwords list.
+        Checks if the password is in the pwned passwords list.
         Args:
             password (str): The password to check.
         Returns:
@@ -36,20 +45,21 @@ class PasswordStrength:
 
     def calculate_entropy(self, password: str) -> int:
         """
-        Creates a set of possible characters in a given password.
-        Calculates and returns the entropy of given password.
+        Estimated entropy in bits from the character classes used.
         Args:
-            password (str): Given password to calculate the entropy.
+            password (str): The password to calculate entropy for.
         Returns:
-            entropy (int): Calculated entropy of the password.
+            int: The estimated entropy in bits.
         """
-        password_length = len(password)
-        char_categories = {
-            "alpha": 26 if any(i.isalpha() for i in password) else 0,
-            "digit": 10 if any(i.isdigit() for i in password) else 0,
-            "punctuation": 40 if any(i in string.punctuation for i in password) else 0,
-        }
-
-        character_set = sum(char_categories.values())
-        entropy = int(log2(character_set) * password_length) if character_set > 0 else 0
-        return entropy
+        pool = 0
+        if any(c.islower() for c in password):
+            pool += 26
+        if any(c.isupper() for c in password):
+            pool += 26
+        if any(c.isdigit() for c in password):
+            pool += 10
+        if any(c in string.punctuation for c in password):
+            pool += len(string.punctuation)
+        if any(not c.isascii() for c in password):
+            pool += 32
+        return int(log2(pool) * len(password)) if pool else 0
