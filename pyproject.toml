@@ -1,0 +1,25 @@
+[project]
+name = "password-manager"
+version = "0.1.0"
+description = "Desktop password manager with Argon2 master login and Fernet-encrypted vault."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "argon2-cffi",
+    "black>=26.10.1",
+    "cryptography",
+    "customtkinter",
+    "keyring",
+    "mysql-connector-python",
+    "premailer",
+    "pyperclip",
+    "ttkbootstrap",
+]
+
+[dependency-groups]
+dev = [
+    "ruff",
+]
+
+[tool.uv]
+package = false
