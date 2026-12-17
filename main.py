@@ -25,23 +25,17 @@ class PasswordManagerApp:
         try:
             self.db_manager = DatabaseManager(self.log_manager)
         except Exception as e:
-            try:
-                self.log_manager.error(f"Database init failed: {e}")
-            except Exception:
-                print(f"ERROR: Unable to connect to database: {e}", file=sys.stderr)
-                messagebox.showwarning(
-                    "Database connection",
-                    f"Unable to connect to the database:\n{e}\n\n"
-                    "The application will exit.",
-                )
+            self.log_manager.log("error", f"Database init failed: {e}")
+            messagebox.showerror(
+                "Database connection",
+                f"Unable to connect to the database:\n{e}\n\nThe application will exit.",
+            )
             sys.exit(1)
-        # For testing without a database connection, uncomment the next line
-        # self.db_manager = None
 
         self.encryption_manager = EncryptionManager(self.log_manager)
         self.email_manager = EmailManager(self.log_manager)
         self.password_generator = PasswordGenerator()
-        self.password_strength = PasswordStrength()
+        self.password_strength = PasswordStrength(self.log_manager)
         self.otp_manager = OTPManager(self.email_manager, self.log_manager)
 
         self.login_manager = LoginManager(
@@ -51,6 +45,7 @@ class PasswordManagerApp:
             self.log_manager,
             self.otp_manager,
             self.password_generator,
+            self.password_strength,
             self.on_login_success,
         )
 
@@ -58,7 +53,10 @@ class PasswordManagerApp:
         """
         Initialize Main Tkinter Window With Necessary Classes After Successful Login
         """
-        self.main_window = ctk.CTkToplevel()
+        self.main_window = self.login_manager.login_window
+        for widget in self.main_window.winfo_children():
+            widget.destroy()
+        self.main_window.deiconify()
         self.main_window.title("Password Manager")
         self.main_window.resizable(False, False)
         self.main_window.geometry("1900x1000")
@@ -77,8 +75,8 @@ class PasswordManagerApp:
         self.ui_manager.set_managers(self.account_manager, self.password_generator)
 
         self.main_window.protocol("WM_DELETE_WINDOW", self.ui_manager.on_closure)
-        self.main_window.bind("AltF4", self.ui_manager.on_closure)
 
 
 if __name__ == "__main__":
-    PasswordManagerApp()
+    app = PasswordManagerApp()
+    app.login_manager.login_window.mainloop()
