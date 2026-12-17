@@ -1,7 +1,7 @@
 import argon2
 from typing import Any
 from getpass import getuser
-from keyring import get_password
+from keyring import get_password, set_password
 from cryptography.fernet import Fernet
 
 
@@ -30,12 +30,15 @@ class EncryptionManager:
         """
         key = get_password("fernet_key", getuser())
         if not key:
-            self.log_manager.log("Warning", "Fernet Encryption Key Could Not Be Found.")
-            return None
+            self.log_manager.log(
+                "warning", "No Fernet key found; generating a new one."
+            )
+            key = Fernet.generate_key().decode()
+            set_password("fernet_key", getuser(), key)
         try:
             return key.encode()
         except Exception as error:
-            self.log_manager.log("Error", f"Failed to encode key: {error}")
+            self.log_manager.log("error", f"Failed to encode key: {error}")
             return None
 
     def encrypt(self, data: list[int | str]) -> list[int | bytes]:
@@ -55,7 +58,7 @@ class EncryptionManager:
             for item in data
         ]
 
-    def decrypt(self, data: list[str]) -> list[str]:
+    def decrypt(self, data: list[str | bytes]) -> list[str]:
         """
         Decrypts Given Data using Fernet Encryption
         Args:
@@ -67,7 +70,10 @@ class EncryptionManager:
             self.log_manager.log("Error", "Encryption key is missing or invalid.")
             raise ValueError("Encryption key is missing or invalid.")
         cipher = Fernet(self.key)
-        return [cipher.decrypt(item.encode()).decode() for item in data]
+        return [
+            cipher.decrypt(item if isinstance(item, bytes) else item.encode()).decode()
+            for item in data
+        ]
 
     def hash_password(self, password: str) -> str:
         """
@@ -94,6 +100,8 @@ class EncryptionManager:
         """
         try:
             self.ph.verify(password_hash, password)
+            if self.ph.check_needs_rehash(password_hash):
+                self.log_manager.log("info", "Password hash parameters are outdated.")
             return True
         except argon2.exceptions.VerifyMismatchError:
             self.log_manager.log(
