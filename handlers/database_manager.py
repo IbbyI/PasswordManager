@@ -26,21 +26,22 @@ class DatabaseManager:
 
         self.config = {
             "host": "localhost",
-            "user": "root",
+            "user": get_password("sql_user", getuser()) or "root",
             "password": self.db_pass,
-            "raise_on_warnings": True,
         }
 
         if self._check_db_exists():
             self.config["database"] = "password_manager"
             self._initiate_database_table()
             self.pool = self._create_pool()
+        else:
+            raise ConnectionError("Could not connect to MySQL.")
 
-    def _get_direct_connection(self) -> Any:
+    def _get_direct_connection(self) -> mysql.connector.connection.MySQLConnection:
         """
         Get a direct database connection.
         Returns:
-            Union[MySQLConnection, PooledMySQLConnection]: A direct connection to the MySQL database.
+            mysql.connector.connection.MySQLConnection: A direct connection to the MySQL database.
         """
         return mysql.connector.connect(**self.config)
 
@@ -111,57 +112,49 @@ class DatabaseManager:
             cursor = conn.cursor()
             cursor.execute("USE password_manager")
 
-            cursor.execute(
-                """
+            cursor.execute("""
                 SELECT COUNT(*) 
                 FROM information_schema.tables 
                 WHERE table_schema = 'password_manager' 
                 AND table_name = 'users'
-            """
-            )
+            """)
 
             result = cursor.fetchone()
             if result is not None and result[0] == 0:
-                cursor.execute(
-                    """
+                cursor.execute("""
                     CREATE TABLE users (
                         user_id INTEGER PRIMARY KEY AUTO_INCREMENT,
                         email VARCHAR(255) UNIQUE NOT NULL,
                         password_hash VARCHAR(255) NOT NULL
                     )
-                """
-                )
+                """)
                 self.log_manager.log("info", "Users table created successfully.")
             else:
                 self.log_manager.log("info", "Users table already exists.")
 
-            cursor.execute(
-                """
+            cursor.execute("""
                 SELECT COUNT(*) 
                 FROM information_schema.tables 
                 WHERE table_schema = 'password_manager' 
                 AND table_name = 'accounts'
-            """
-            )
+            """)
 
             results = cursor.fetchone()
             if results is not None and results[0] == 0:
-                cursor.execute(
-                    """
+                cursor.execute("""
                     CREATE TABLE accounts (
                         account_id INTEGER PRIMARY KEY AUTO_INCREMENT,
                         user_id INTEGER,
-                        email VARCHAR(255),
-                        username VARCHAR(255),
-                        password VARCHAR(255),
-                        application VARCHAR(255),
-                        opt_in VARCHAR(255),
+                        email TEXT,
+                        username TEXT,
+                        password TEXT,
+                        application TEXT,
+                        opt_in TEXT,
                         FOREIGN KEY (user_id) REFERENCES users(user_id)
                             ON DELETE CASCADE
                             ON UPDATE CASCADE
                     )
-                """
-                )
+                """)
                 self.log_manager.log("info", "Accounts table created successfully.")
             else:
                 self.log_manager.log("info", "Accounts table already exists.")
@@ -238,15 +231,10 @@ class DatabaseManager:
                 (email,),
             )
             results = cursor.fetchone()
-            self.log_manager.log("info", f"Searching for user with email: {email}")
             if results:
-                self.user_id = results[0]
-                hash_raw = results[1]
-
-                return self.user_id, hash_raw
-            else:
-                self.log_manager.log("error", f"No user found for email: {email}")
-                return None
+                return results[0], results[1]
+            self.log_manager.log("info", "Login lookup: no matching user.")
+            return None
         except mysql.connector.Error as error:
             self.log_manager.log("error", f"Failed to Find User In Database: {error}")
             raise Exception(f"Failed to Find User In Database: {error}")
@@ -255,6 +243,13 @@ class DatabaseManager:
                 cursor.close()
             if conn is not None:
                 conn.close()
+
+    def fetch_accounts(self) -> list[tuple]:
+        """
+        Alias used by the GUI. Rows: account_id, user_id, email, username,
+        password, application, opt_in.
+        """
+        return self.fetch_data()
 
     def fetch_data(self) -> list[int | str]:
         """
@@ -369,20 +364,11 @@ class DatabaseManager:
         try:
             conn = self.connect()
             cursor = conn.cursor()
-            set_clause = ", ".join(
-                [
-                    f"{col} = %s"
-                    for col in [
-                        "email",
-                        "username",
-                        "password",
-                        "application",
-                        "opt_in",
-                    ]
-                ]
+            cursor.execute(
+                "UPDATE accounts SET email = %s, username = %s, password = %s, "
+                "application = %s, opt_in = %s WHERE account_id = %s AND user_id = %s",
+                (*data, account_id, self.get_user_id()),
             )
-            query = f"UPDATE accounts SET {set_clause} WHERE account_id = %s"
-            cursor.execute(query, data + [account_id])
             conn.commit()
         except mysql.connector.Error as error:
             self.log_manager.log("error", f"Failed to Update Account: {error}")
@@ -406,7 +392,10 @@ class DatabaseManager:
         try:
             conn = self.connect()
             cursor = conn.cursor()
-            cursor.execute("DELETE FROM accounts WHERE account_id = %s", (account_id,))
+            cursor.execute(
+                "DELETE FROM accounts WHERE account_id = %s AND user_id = %s",
+                (account_id, self.get_user_id()),
+            )
             conn.commit()
             return cursor.rowcount
         except mysql.connector.Error as error:
