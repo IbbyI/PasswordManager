@@ -33,15 +33,39 @@ class PasswordGenerator:
 
     def generate_password(self, length: int) -> str:
         """
-        Generates Random Password Using Given Alphabet
+        Generates a password with at least one character from each selected set.
+            Copies it to the clipboard and clears it after 30 seconds if unchanged.
         Args:
-            length (int): Length of the password.
+            length (int): The desired length of the password.
         Returns:
-            str: Random Password
+            str: The generated password.
         """
-        password = "".join(secrets.choice(self.alphabet) for _ in range(length))
+        self.update_alphabet()
+        pools = [string.ascii_lowercase]
+        if self.include_caps and self.include_caps.get():
+            pools.append(string.ascii_uppercase)
+        if self.include_numbers and self.include_numbers.get():
+            pools.append(string.digits)
+        if self.include_special and self.include_special.get():
+            pools.append(string.punctuation)
+        chars = [secrets.choice(p) for p in pools]
+        chars += [
+            secrets.choice(self.alphabet) for _ in range(max(0, length - len(chars)))
+        ]
+        secrets.SystemRandom().shuffle(chars)
+        password = "".join(chars)
         pyperclip.copy(password)
+        if self.pwd_gen_window is not None:
+            self.pwd_gen_window.after(30000, lambda: self._clear_clipboard(password))
         return password
+
+    @staticmethod
+    def _clear_clipboard(password: str) -> None:
+        try:
+            if pyperclip.paste() == password:
+                pyperclip.copy("")
+        except Exception:
+            pass
 
     def generate_window(self) -> None:
         """
@@ -104,21 +128,21 @@ class PasswordGenerator:
 
         option_special = ctk.CTkCheckBox(
             options_frame,
-            text="Include Special Characters?",
+            text="Include Special Characters",
             variable=self.include_special,
             command=self.update_alphabet,
             font=("Arial", 28),
         )
         option_caps = ctk.CTkCheckBox(
             options_frame,
-            text="Include Uppercase Letters?",
+            text="Include Uppercase Letters",
             variable=self.include_caps,
             command=self.update_alphabet,
             font=("Arial", 28),
         )
         option_numbers = ctk.CTkCheckBox(
             options_frame,
-            text="Include Numbers?",
+            text="Include Numbers",
             variable=self.include_numbers,
             command=self.update_alphabet,
             font=("Arial", 28),
