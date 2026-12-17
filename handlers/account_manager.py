@@ -34,6 +34,7 @@ class AccountManager:
         self.email: Optional[str] = None
 
         self._on_data_changed: Optional[Callable] = None
+        self.initialize_user_data()
 
     def set_refresh_callback(self, callback: Callable) -> None:
         """
@@ -72,7 +73,7 @@ class AccountManager:
             opt_in: Newsletter opt-in
             callback: Optional callback after success
         Returns:
-            bool: True if successful
+            bool: True if successful, False otherwise
         """
         try:
             email, username, password, application = account_data
@@ -120,7 +121,7 @@ class AccountManager:
             opt_in: Newsletter opt-in
             callback: Optional callback after success
         Returns:
-            bool: True if successful
+            bool: True if successful, false otherwise
         """
         try:
             email, username, password, application = account_data
@@ -159,7 +160,7 @@ class AccountManager:
         Args:
             account_id: Account ID to delete
         Returns:
-            bool: True if successful
+            bool: True if successful, false otherwise
         """
         if not account_id:
             return False
@@ -175,7 +176,7 @@ class AccountManager:
                 rows_affected = self.database_manager.delete_account(account_id)
                 self._refresh_ui()
 
-                if rows_affected > 0:
+                if rows_affected:
                     self._send_deletion_email(rows_affected)
 
                 return True
@@ -191,7 +192,7 @@ class AccountManager:
         """
         Delete all accounts for current user
         Returns:
-            bool: True if successful
+            bool: True if successful, false otherwise
         """
         if not self.database_manager.check_db_for_data():
             messagebox.showerror("Error", "No data to delete.")
@@ -209,7 +210,7 @@ class AccountManager:
                 rows_affected = self.database_manager.delete_all_accounts()
                 self._refresh_ui()
 
-                if rows_affected > 0:
+                if rows_affected:
                     self._send_deletion_email(rows_affected)
 
                 return True
