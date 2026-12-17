@@ -7,13 +7,7 @@ import threading
 
 class GUIManager:
     """
-    GUI Manager without circular dependencies - uses callbacks
-    Args:
-        main_window: The root/main CTk window or Toplevel
-        db_manager: Database manager instance
-        encryption_manager: Encryption manager instance
-    Returns:
-        None
+    GUI Manager without circular dependencies - uses callback.
     """
 
     def __init__(self, main_window, db_manager, encryption_manager):
@@ -31,9 +25,8 @@ class GUIManager:
         self.account_manager = None
         self.password_generator = None
 
-        self._data_cache: Dict[int, List[str]] = {}
-        self._cache_lock = threading.Lock()
-        self._max_cache_size = 100
+        self._records: Dict[str, List[str]] = {}
+        self._revealed: set = set()
 
         self.treeview = None
         self.columns = ["ID", "Email", "Username", "Password", "Application"]
@@ -91,7 +84,7 @@ class GUIManager:
 
         for col in self.columns[1:]:
             self.treeview.heading(col, text=col)
-            self.treeview.column(col, anchor=ctk.CENTER, width=200)
+            self.treeview.column(col, anchor=ctk.CENTER, width=150)
 
         scrollbar = ctk.CTkScrollbar(tree_frame, command=self.treeview.yview)
         self.treeview.configure(yscrollcommand=scrollbar.set)
@@ -109,6 +102,9 @@ class GUIManager:
         self.context_menu.add_command(label="Edit", command=self._edit_selected)
         self.context_menu.add_command(label="Delete", command=self._delete_selected)
         self.context_menu.add_separator()
+        self.context_menu.add_command(
+            label="Show / Hide Password", command=self._toggle_reveal
+        )
         self.context_menu.add_command(
             label="Copy Username", command=self._copy_username
         )
@@ -129,6 +125,7 @@ class GUIManager:
         buttons = [
             ("Add Account", self._add_account),
             ("Show/Hide Data", self._toggle_data),
+            ("Show/Hide Passwords", self._toggle_all_passwords),
             ("Password Generator", self._open_generator),
             ("Delete All", self._delete_all),
             ("Export", self._export_data),
@@ -139,7 +136,7 @@ class GUIManager:
                 button_frame,
                 text=text,
                 command=command,
-                width=150,
+                width=170,
                 height=40,
                 font=("Arial", 16),
             )
@@ -161,15 +158,62 @@ class GUIManager:
 
     def _get_selected_data(self) -> Optional[List]:
         """
-        Get data from selected row
-        Returns:
-            Optional[List]: Row values or None if nothing selected
+        Get [account_id, email, username, password, application, opt_in] for the
+        selected row from the stored records (the Treeview mangles numeric strings).
         """
         selected = self.treeview.selection()
-        if selected:
-            item = self.treeview.item(selected[0])
-            return item.get("values", [])
+        if selected and selected[0] in self._records:
+            return [int(selected[0]), *self._records[selected[0]]]
         return None
+
+    MASK = "\u2022" * 8
+
+    def _toggle_reveal(self) -> None:
+        """
+        Show or hide the password of the selected row.
+        """
+        selected = self.treeview.selection()
+        if not selected or selected[0] not in self._records:
+            return
+        iid = selected[0]
+        if iid in self._revealed:
+            self._revealed.discard(iid)
+            shown = self.MASK
+        else:
+            self._revealed.add(iid)
+            shown = self._records[iid][2]
+        self.treeview.set(iid, "Password", shown)
+
+    def _reveal_all(self, show: bool) -> None:
+        for iid, rec in self._records.items():
+            if self.treeview.exists(iid):
+                self.treeview.set(iid, "Password", rec[2] if show else self.MASK)
+        self._revealed = set(self._records) if show else set()
+
+    def on_closure(self) -> None:
+        """
+        Clear sensitive data and close the application.
+        """
+        self.clear_cache()
+        self.clear_accounts()
+        self.main_window.destroy()
+
+    def _copy_secret(self, value: str, label: str) -> None:
+        import pyperclip
+
+        pyperclip.copy(value)
+        self.main_window.after(30000, lambda: self._clear_clipboard(value))
+        messagebox.showinfo("Copied", f"{label} copied (clipboard clears in 30s)")
+
+    @staticmethod
+    def _clear_clipboard(value: str) -> None:
+        import pyperclip
+
+        try:
+            if pyperclip.paste() == value:
+                pyperclip.copy("")
+        except Exception:
+            pass
 
     def _edit_selected(self) -> None:
         """
@@ -190,26 +234,14 @@ class GUIManager:
             self.account_manager.delete_account(data[0])
 
     def _copy_username(self) -> None:
-        """
-        Copy username to clipboard
-        """
         data = self._get_selected_data()
         if data:
-            import pyperclip
-
-            pyperclip.copy(str(data[2]))
-            messagebox.showinfo("Copied", "Username copied to clipboard")
+            self._copy_secret(data[2], "Username")
 
     def _copy_password(self) -> None:
-        """
-        Copy password to clipboard
-        """
         data = self._get_selected_data()
         if data:
-            import pyperclip
-
-            pyperclip.copy(str(data[3]))
-            messagebox.showinfo("Copied", "Password copied to clipboard")
+            self._copy_secret(data[3], "Password")
 
     def _toggle_data(self) -> None:
         """
@@ -219,6 +251,9 @@ class GUIManager:
             self.clear_accounts()
         else:
             self.refresh_accounts()
+
+    def _toggle_all_passwords(self) -> None:
+        self._reveal_all(len(self._revealed) < len(self._records))
 
     def _add_account(self) -> None:
         """
@@ -254,75 +289,62 @@ class GUIManager:
 
     def _perform_export(self, file_path: str) -> None:
         """
-        Export accounts to CSV
+        Export accounts to CSV (plaintext) after confirmation.
         """
+        if not messagebox.askyesno(
+            "Export",
+            "The CSV will contain your passwords in plain text.\nContinue?",
+            icon="warning",
+        ):
+            return
         try:
             import csv
 
             data = self.db_manager.fetch_accounts()
-
             with open(file_path, "w", newline="", encoding="utf-8") as f:
                 writer = csv.writer(f)
                 writer.writerow(self.columns[1:])
-
                 for row in data:
-                    decrypted = self.encryption_manager.decrypt(
-                        [row[1], row[2], row[3], row[4]]
-                    )
-                    writer.writerow(decrypted)
-
+                    writer.writerow(self.encryption_manager.decrypt(list(row[2:6])))
             messagebox.showinfo("Success", "Data exported successfully")
         except Exception as e:
             messagebox.showerror("Error", f"Export failed: {str(e)}")
 
     def refresh_accounts(self) -> None:
         """
-        Refresh account display with caching
+        Reload accounts from the database. Passwords are masked in the table.
         """
         self.clear_accounts()
-
+        self._revealed = set()
         try:
             data = self.db_manager.fetch_accounts()
-            if not data:
-                return
-
-            for row in data:
-                account_id = row[0]
-                encrypted_data = [row[1], row[2], row[3], row[4]]
-
-                with self._cache_lock:
-                    if account_id in self._data_cache:
-                        decrypted = self._data_cache[account_id]
-                    else:
-                        decrypted = self.encryption_manager.decrypt(encrypted_data)
-
-                        if len(self._data_cache) >= self._max_cache_size:
-                            self._data_cache.pop(next(iter(self._data_cache)))
-
-                        self._data_cache[account_id] = decrypted
-
+            for row in data or []:
+                account_id = str(row[0])
+                email, username, password, application = self.encryption_manager.decrypt(
+                    list(row[2:6])
+                )
+                opt_in = self.encryption_manager.decrypt([row[6]])[0] if row[6] else "0"
+                self._records[account_id] = [email, username, password, application, opt_in]
                 self.treeview.insert(
                     "",
                     ctk.END,
-                    values=[account_id] + decrypted + [row[5] if len(row) > 5 else ""],
+                    iid=account_id,
+                    values=[account_id, email, username, self.MASK, application],
                 )
-
         except Exception as e:
             messagebox.showerror("Error", f"Failed to load accounts: {str(e)}")
 
     def clear_accounts(self) -> None:
         """
-        Clear all accounts from display
+        Clear all accounts from display and memory
         """
         for item in self.treeview.get_children():
             self.treeview.delete(item)
+        self._records.clear()
+        self._revealed = set()
 
     def clear_cache(self) -> None:
-        """
-        Clear decrypted data cache
-        """
-        with self._cache_lock:
-            self._data_cache.clear()
+        self._records.clear()
 
 
 class AccountDialog:
