@@ -31,10 +31,11 @@ class EmailManager:
     def _cache_regex(self) -> None:
         """
         Caches the regex for email validation to improve performance.
-        This method is called during initialization.
+            This method is called during initialization.
         """
         self.email_regex = re.compile(
-            r"^[a-zA-Z0-9.!#$%&` *+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$"
+            r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+            r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
         )
 
     def send_email(
@@ -43,7 +44,7 @@ class EmailManager:
         file_path: str,
         otp: Optional[int] = None,
         number_of_accounts: Optional[int] = None,
-    ) -> None:
+    ) -> bool:
         """
         Sends an email to the recipient using SMTP with improved performance.
         Args:
@@ -51,6 +52,8 @@ class EmailManager:
             file_path (str): The path to the email template file.
             otp (int, optional): The OTP to be sent. Defaults to None.
             number_of_accounts (int, optional): The number of accounts to be sent. Defaults to None.
+        Returns:
+            bool: True if the email was sent successfully, False otherwise.
         """
         try:
             sender_email = get_password("sender_email", getuser())
@@ -58,9 +61,9 @@ class EmailManager:
 
             if not sender_email or not sender_password:
                 self.log_manager.log(
-                    "Error", "Missing email credentials in environment variables"
+                    "Error", "Missing email credentials in keyring"
                 )
-                return
+                return False
 
             message = MIMEMultipart("alternative")
             message["Subject"] = "Password Manager"
@@ -72,7 +75,7 @@ class EmailManager:
                     html_content = f.read()
             except FileNotFoundError:
                 self.log_manager.log("Error", f"Email template not found: {file_path}")
-                return
+                return False
 
             try:
                 username = recipient_email.split("@")[0]
@@ -81,7 +84,8 @@ class EmailManager:
                 if otp is not None:
                     substitutions["otp"] = str(otp)
                 if number_of_accounts is not None:
-                    substitutions["number_of_accounts"] = str(number_of_accounts)
+                    noun = "account" if number_of_accounts == 1 else "accounts"
+                    substitutions["number_of_accounts"] = f"{number_of_accounts} {noun}"
 
                 html_content_inlined = Premailer(
                     html_content, remove_classes=True
@@ -90,25 +94,26 @@ class EmailManager:
                 template = Template(html_content_inlined)
                 formatted_html = template.safe_substitute(substitutions)
 
-                html_part = MIMEText(formatted_html, "html")
+                html_part = MIMEText(formatted_html, "html", "utf-8")
                 message.attach(html_part)
             except Exception as e:
                 self.log_manager.log("Error", f"Template processing error: {e}")
-                return
+                return False
 
-            with smtplib.SMTP_SSL(self.smtp_server, self.smtp_port) as server:
+            with smtplib.SMTP_SSL(self.smtp_server, self.smtp_port, timeout=15) as server:
                 server.login(sender_email, sender_password)
-                server.sendmail(sender_email, recipient_email, message.as_string())
+                server.send_message(message)
 
-            self.log_manager.log(
-                "info", f"Email sent successfully to {recipient_email}"
-            )
+            self.log_manager.log("info", "Email sent successfully.")
+            return True
         except smtplib.SMTPResponseException as error:
             self.log_manager.log(
-                "Error", f"SMTP error sending email to {recipient_email}: {error}"
+                "Error", f"SMTP error sending email: {error}"
             )
+            return False
         except Exception as e:
             self.log_manager.log("Error", f"Unexpected error sending email: {e}")
+            return False
 
     def send_email_async(
         self,
@@ -124,6 +129,8 @@ class EmailManager:
             file_path (str): The path to the email template file.
             otp (Optional[int]): The OTP code if applicable.
             number_of_accounts (Optional[int]): The number of accounts if applicable.
+        Returns:
+            Thread: The thread object that is sending the email.
         """
         email_thread = Thread(
             target=self.send_email,
@@ -141,6 +148,4 @@ class EmailManager:
         Returns:
             bool: True if email is valid, False otherwise.
         """
-        if self.email_regex.match(email):
-            return True
-        return False
+        return bool(self.email_regex.fullmatch(email))
