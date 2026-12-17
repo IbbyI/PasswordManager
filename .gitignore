@@ -1,6 +1,4 @@
 __pycache__/
 .vscode/
-venv/
-/assets/img/
-assets/img/icon.png
+.venv/
 logs/app.log
